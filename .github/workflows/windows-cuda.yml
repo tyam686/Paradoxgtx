@@ -41,6 +41,8 @@ jobs:
         shell: pwsh
         env:
           PARAGON_NO_BUILD_LOG: "1"
+          NVCC_APPEND_FLAGS: "-allow-unsupported-compiler"
+          CUDAFLAGS: "-allow-unsupported-compiler"
         run: |
           $bundle = Join-Path $PWD "ParagonGTX-llama.cpp-sm61-v4.4.2.zip"
           $extract = Join-Path $PWD "source-v4.4.2"
