@@ -47,6 +47,7 @@ jobs:
           if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
           Expand-Archive -LiteralPath $bundle -DestinationPath $extract -Force
           $root = Join-Path $extract "ParagonGTX-llama.cpp-sm61-v4.4.2"
+          Set-Location $root
           & "$root\paragon-build.ps1" -NoLog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
