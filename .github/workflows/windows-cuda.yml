@@ -1,0 +1,104 @@
+name: Build ParagonGTX Windows sm61
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-cuda:
+    runs-on: windows-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install CUDA 12.8
+        uses: Jimver/cuda-toolkit@v0.2.29
+        with:
+          cuda: "12.8.0"
+          method: "network"
+
+      - name: Verify build tools
+        shell: pwsh
+        run: |
+          cmake --version
+          nvcc --version
+          ninja --version
+          cl 2>&1 | Select-Object -First 1
+
+      - name: Configure and compile sm61
+        shell: pwsh
+        env:
+          PARAGON_NO_BUILD_LOG: "1"
+        run: |
+          $bundle = Join-Path $PWD "ParagonGTX-llama.cpp-sm61-v4.4.2.zip"
+          $extract = Join-Path $PWD "source-v4.4.2"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive -LiteralPath $bundle -DestinationPath $extract -Force
+          $root = Join-Path $extract "ParagonGTX-llama.cpp-sm61-v4.4.2"
+          & "$root\paragon-build.ps1" -NoLog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Assemble release folder
+        shell: pwsh
+        run: |
+          $extract = Join-Path $PWD "source-v4.4.2"
+          $root = Join-Path $extract "ParagonGTX-llama.cpp-sm61-v4.4.2"
+          $bin = Join-Path $root "build\bin"
+          if (-not (Test-Path (Join-Path $bin "llama-server.exe"))) {
+              $bin = Join-Path $root "build\bin\Release"
+          }
+          if (-not (Test-Path (Join-Path $bin "llama-server.exe"))) {
+              throw "llama-server.exe was not produced"
+          }
+
+          $release = Join-Path $PWD "release"
+          New-Item -ItemType Directory -Force $release | Out-Null
+          Copy-Item "$bin\*" $release -Recurse -Force
+          foreach ($file in @(
+              "paragon-tuned.bat",
+              "run-heretic-server.bat",
+              "run-heretic-cli.bat",
+              "run-heretic-spec.bat",
+              "run-heretic-128k.bat",
+              "quality-check.bat",
+              "QUICKSTART.md",
+              "CHANGES.md",
+              "README.md"
+          )) {
+              Copy-Item (Join-Path $root $file) (Join-Path $release $file) -Force
+          }
+          $zip = Join-Path $PWD "ParagonGTX-llama.cpp-sm61-v4.4.3-windows-x64-cuda.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "$release\*" -DestinationPath $zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParagonGTX-windows-x64-cuda
+          path: ParagonGTX-llama.cpp-sm61-v4.4.3-windows-x64-cuda.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            "ParagonGTX-llama.cpp-sm61-v4.4.3-windows-x64-cuda.zip" `
+            --repo "${{ github.repository }}" `
+            --title "ParagonGTX v4.4.3 Windows CUDA sm61" `
+            --notes "Compiled Windows x64 CUDA sm61 build. The adaptive MoE cache policy is opt-in via LLAMA_MOE_CACHE_ADAPT=1 and is benchmarked by the autotuner."
